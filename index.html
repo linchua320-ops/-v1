@@ -1550,6 +1550,7 @@ function renderEditor(v){
 
   html += '<div class="savehint" id="savehintBottom">已儲存</div>';
 
+  html += '<button class="btn btn-outline" id="btnOrderText" style="width:100%;margin-bottom:10px;">📋 產生訂單文字</button>';
   html += '<div class="actionbar">'+
     '<button class="btn btn-outline" id="btnDuplicate">複製一份</button>'+
     '<button class="btn btn-outline" id="btnPreview">👁 預覽報價單</button>'+
@@ -1618,8 +1619,9 @@ function renderItemCard(it, idx, totalCount, showDims){
       '</div>')
       : ('<div class="field"><label>數量</label><input data-id="'+it.id+'" data-f="qty" type="number" inputmode="decimal" value="'+esc(it.qty)+'"></div>')
     )+
-    '<div class="row2">'+
+    '<div class="row3">'+
       '<div class="field"><label>單價</label><input data-id="'+it.id+'" data-f="price" type="number" inputmode="decimal" value="'+esc(it.price)+'"></div>'+
+      '<div class="field"><label>其中安裝費 <span class="cnt">(訂單文字用)</span></label><input data-id="'+it.id+'" data-f="install" type="number" inputmode="decimal" value="'+esc(it.install||'')+'" placeholder="0"></div>'+
       '<div class="field"><label>小計</label><input value="$'+money(total)+'" disabled style="color:var(--primary-dark);font-weight:700;background:#f2f6fb;"></div>'+
     '</div>'+
     '<div class="field"><label>備註</label><input data-id="'+it.id+'" data-f="note" value="'+esc(it.note)+'" placeholder="例如：含安裝"></div>'+
@@ -1890,6 +1892,9 @@ function bindEditorEvents(v){
 
   var btnPdf = v.querySelector('#btnPdf');
   if(btnPdf) btnPdf.onclick = function(){ exportPDF(q); };
+
+  var btnOrder = v.querySelector('#btnOrderText');
+  if(btnOrder) btnOrder.onclick = function(){ openOrderText(q); };
 
   var btnPreview = v.querySelector('#btnPreview');
   if(btnPreview) btnPreview.onclick = function(){ openPreview(q); };
@@ -2449,6 +2454,92 @@ function closePreview(){
 var calcLoaded = false;
 var CALC_APP_URL = 'https://linchua320-ops.github.io/itai-quote/?embed=1';
 var CALC_APP_ORIGIN = 'https://linchua320-ops.github.io';
+/* ---------------- 訂單文字（一鍵複製，貼到 LINE／訂單群組） ---------------- */
+function buildOrderText(q){
+  var c = q.customer || {};
+  var n = function(x){ return Math.round(Number(x)||0); };
+  var $ = function(x){ return '$' + money(n(x)); };
+  var out = [];
+  out.push((c.contact || c.company || '').trim());
+  out.push([c.mobile, c.tel].filter(function(x){ return x && String(x).trim(); }).join(' / '));
+  out.push((c.address || '').trim());
+
+  var doorBlocks = [], normal = [], removal = [], placeOnly = [], installTotal = 0;
+  var grouped = {};   // 已併入拉門明細的加購項目
+  (q.items||[]).forEach(function(it){ if(it.breakdown && it.breakdown.length && it.group) grouped[it.group] = it.id; });
+  function line(name, qty, amount){ return String(name||'').trim() + (qty>1 ? ' ×'+qty : '') + ' ' + $(amount); }
+
+  if(q.type==='whole'){
+    var wb = ensureWholeBody(q);
+    if(wb.name || Number(wb.price)) normal.push(line(wb.name, n(wb.qty)||1, (n(wb.qty)||1)*n(wb.price)));
+  }
+  (q.items||[]).forEach(function(it){
+    var qty = Number(it.qty)||0, price = n(it.price);
+    if(!String(it.name||'').trim() && !price) return;
+    if(it.group && grouped[it.group] && !(it.breakdown && it.breakdown.length)) return;   // 已在拉門明細裡
+    if(it.breakdown && it.breakdown.length){
+      var blk = [String(it.name||'').trim() + (qty>1 ? ' ×'+qty : '')];
+      var sum = 0;
+      it.breakdown.forEach(function(b){ blk.push(b.label + ' ' + $(b.amount)); sum += n(b.amount); });
+      blk.push('小計 ' + $(sum*(qty||1)));
+      doorBlocks.push(blk);
+      return;
+    }
+    var inst = Math.min(n(it.install), price);
+    if(/不含安裝/.test(it.note||'')){ placeOnly.push(line(it.name, qty, price*qty)); return; }
+    if(/^(拆|舊.*運棄|清運|搬運)/.test(String(it.name||'').trim())){ removal.push(line(it.name, qty, price*qty)); return; }
+    installTotal += inst*qty;
+    normal.push(line(it.name, qty, (price-inst)*qty));
+  });
+  (q.extraList||[]).forEach(function(e){
+    if(!e.enabled) return;
+    var amt = n(e.qty)*n(e.price);
+    if(/安裝/.test(e.name||'') && !/拆/.test(e.name||'')){ installTotal += amt; return; }
+    removal.push(line(e.name, 1, amt));
+  });
+  doorBlocks.forEach(function(blk){ out.push(''); out = out.concat(blk); });
+  if(normal.length || installTotal || removal.length){
+    out.push('');
+    out = out.concat(normal);
+    if(installTotal>0) out.push('安裝費 ' + $(installTotal));
+    out = out.concat(removal);
+  }
+  if(placeOnly.length){ out.push(''); out.push('僅放置現場即可 不含安裝'); out = out.concat(placeOnly); }
+  out.push('');
+  out.push('總計 ' + $(calcTotals(q).grand));
+  out.push('');
+  out.push('◎交易方式：');
+  out.push('◎出貨方式：');
+  out.push('◎獎金：');
+  out.push('◎業務員：' + (q.agentName||''));
+  return out.join('\n');
+}
+function openOrderText(q){
+  var old = document.getElementById('orderTextModal'); if(old) old.remove();
+  var m = document.createElement('div');
+  m.id = 'orderTextModal';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(15,25,45,.45);z-index:9999;display:flex;align-items:flex-end;justify-content:center;';
+  m.innerHTML = '<div style="background:#fff;width:100%;max-width:560px;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -6px 24px rgba(0,0,0,.15);">'+
+    '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;"><b style="font-size:16px;color:var(--primary-dark);">訂單文字</b>'+
+    '<button id="otClose" class="linebtn" style="background:var(--bg);color:var(--muted);">關閉</button></div>'+
+    '<div style="font-size:12px;color:var(--muted);margin-bottom:6px;">沒有的資料可以直接在下面補上，再按複製</div>'+
+    '<textarea id="otText" style="width:100%;height:46vh;font-size:15px;line-height:1.6;padding:10px;border:1.5px solid var(--line,#dde3ec);border-radius:10px;font-family:inherit;box-sizing:border-box;"></textarea>'+
+    '<button id="otCopy" class="btn btn-primary" style="width:100%;margin-top:10px;">📋 複製文字</button>'+
+  '</div>';
+  document.body.appendChild(m);
+  var ta = m.querySelector('#otText');
+  ta.value = buildOrderText(q);
+  m.onclick = function(e){ if(e.target===m) m.remove(); };
+  m.querySelector('#otClose').onclick = function(){ m.remove(); };
+  m.querySelector('#otCopy').onclick = function(){
+    var txt = ta.value;
+    var done = function(){ toast('已複製訂單文字'); };
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(txt).then(done, function(){ ta.select(); document.execCommand('copy'); done(); });
+    } else { ta.select(); document.execCommand('copy'); done(); }
+  };
+}
+
 function openCalcModal(){
   var modal = document.getElementById('calcModal');
   if(!calcLoaded){
@@ -2485,6 +2576,12 @@ window.addEventListener('message', function(e){
       qty: Number(it.qty)||1,
       price: Number(it.price)||0,
       note: it.note||'',
+      install: Number(it.install)||0,
+      // 拉門明細（訂單文字用）：只收短文字與數字
+      breakdown: Array.isArray(it.breakdown) ? it.breakdown.slice(0,20).map(function(b){
+        return { label: String(b && b.label || '').slice(0,60), amount: Number(b && b.amount)||0 };
+      }).filter(function(b){ return b.label && b.amount; }) : undefined,
+      group: (typeof it.group==='string' && /^[a-z0-9]{1,20}$/.test(it.group)) ? it.group : undefined,
       // 產品照片只存網址（幾十個字），不把整張圖存進報價單，避免佔用儲存空間
       photo: (typeof it.photo==='string' && it.photo.indexOf(CALC_APP_ORIGIN+'/')===0) ? it.photo : null
     });

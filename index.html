@@ -2542,10 +2542,10 @@ function openOrderText(q){
 
 function openCalcModal(){
   var modal = document.getElementById('calcModal');
-  if(!calcLoaded){
-    // 直接載入最新的牌價 app（與獨立安裝的「一太報價」同一份），牌價更新後這裡自動同步
-    document.getElementById('calcFrame').src = CALC_APP_URL;
-    calcLoaded = true;
+  // 每次載入都帶時間參數，避免手機沿用舊版牌價 app；開著超過 10 分鐘就重新載入，確保拿到最新版本
+  if(!calcLoaded || (Date.now() - calcLoaded) > 10*60*1000){
+    document.getElementById('calcFrame').src = CALC_APP_URL + '&t=' + Date.now();
+    calcLoaded = Date.now();
   }
   modal.classList.add('show');
 }

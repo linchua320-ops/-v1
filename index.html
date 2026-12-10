@@ -2398,7 +2398,7 @@ function exportPDF(q){
         var blob = pdf.output('blob');
         var url = URL.createObjectURL(blob);
         hideLoad();
-        showPdfResult(url, fname);
+        showPdfResult(url, fname, blob);
       }catch(err){
         hideLoad();
         toast('PDF 產生失敗，請重試');
@@ -2410,15 +2410,31 @@ function exportPDF(q){
   }, 60);
 }
 
-function showPdfResult(url, fname){
+function showPdfResult(url, fname, blob){
   var card = document.getElementById('pdfResultCard');
+  // 直接把 PDF 檔分享到 LINE／信件等（手機支援檔案分享時），不是分享網址
+  var file = null, canShareFile = false;
+  try{
+    file = new File([blob], fname, {type:'application/pdf'});
+    canShareFile = !!(navigator.canShare && navigator.share && navigator.canShare({files:[file]}));
+  }catch(e){ canShareFile = false; }
   card.innerHTML =
     '<h3>PDF 已產生</h3>'+
-    '<p>請點下方按鈕開啟 PDF；iOS 請在瀏覽器打開後，點右上角分享圖示選擇「儲存至檔案」或「列印」。</p>'+
-    '<a class="btn btn-primary" href="'+url+'" target="_blank" rel="noopener">'+ico('receipt',16)+' 開啟 PDF</a>'+
+    (canShareFile
+      ? '<p>按「分享 PDF 檔」可直接把 PDF 檔傳到 LINE、信件等，不會傳送連結。</p>'+
+        '<button class="btn btn-primary" id="btnSharePdf">📤 分享 PDF 檔</button>'
+      : '<p>這台裝置不支援直接分享檔案，請先下載 PDF，再從 LINE 選擇檔案傳送。</p>')+
+    '<a class="btn '+(canShareFile?'btn-outline':'btn-primary')+'" href="'+url+'" target="_blank" rel="noopener">'+ico('receipt',16)+' 開啟 PDF</a>'+
     '<a class="btn btn-outline" href="'+url+'" download="'+esc(fname)+'">📥 下載 PDF</a>'+
     '<button class="btn" id="btnClosePdfResult" style="border:none;background:none;color:var(--muted);box-shadow:none;">關閉</button>';
   document.getElementById('pdfResultModal').classList.add('show');
+  var shareBtn = document.getElementById('btnSharePdf');
+  if(shareBtn) shareBtn.onclick = function(){
+    navigator.share({files:[file], title: fname.replace(/\.pdf$/,'')}).catch(function(err){
+      if(err && err.name === 'AbortError') return;   // 使用者自己取消
+      toast('分享失敗，請改用下載 PDF');
+    });
+  };
   document.getElementById('btnClosePdfResult').onclick = function(){
     document.getElementById('pdfResultModal').classList.remove('show');
     setTimeout(function(){ URL.revokeObjectURL(url); }, 2000);
